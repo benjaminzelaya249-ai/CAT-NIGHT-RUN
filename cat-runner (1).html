@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🐱 Cat Night Run</title>
+  <style>
+    /* =============================================
+       VARIABLES Y RESET
+    ============================================= */
+    :root {
+      --sky:        #0d0d1a;
+      --sky2:       #1a1a2e;
+      --ground:     #1e1e2e;
+      --ground-top: #2e2e4e;
+      --moon:       #fff9c4;
+      --star:       #ffffff;
+      --accent:     #ff7eb3;
+      --accent2:    #a78bfa;
+      --hud-bg:     rgba(255,255,255,0.06);
+      --text:       #f0e6ff;
+      --win:        #ffd700;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: var(--sky);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Courier New', monospace;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* =============================================
+       TÍTULO
+    ============================================= */
+    #title {
+      color: var(--accent);
+      font-size: clamp(1rem, 3vw, 1.4rem);
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+      text-shadow: 0 0 20px var(--accent);
+    }
+
+    /* =============================================
+       CONTENEDOR DEL CANVAS
+    ============================================= */
+    #game-wrapper {
+      position: relative;
+      border: 2px solid var(--accent2);
+      border-radius: 12px;
+      box-shadow: 0 0 40px rgba(167,139,250,0.3), 0 0 80px rgba(167,139,250,0.1);
+      overflow: hidden;
+      width: min(800px, 98vw);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+    }
+
+    /* =============================================
+       OVERLAYS (start / gameover / win)
+    ============================================= */
+    .overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(13,13,26,0.82);
+      backdrop-filter: blur(4px);
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 10;
+    }
+    .overlay.active { display: flex; }
+
+    .overlay h2 {
+      font-size: clamp(1.4rem, 5vw, 2.2rem);
+      color: var(--accent);
+      text-shadow: 0 0 16px var(--accent);
+      text-align: center;
+      line-height: 1.3;
+    }
+    .overlay p {
+      font-size: clamp(0.75rem, 2.5vw, 1rem);
+      color: var(--text);
+      text-align: center;
+      opacity: 0.85;
+      padding: 0 16px;
+    }
+    .overlay .score-display {
+      font-size: clamp(1rem, 3vw, 1.3rem);
+      color: var(--win);
+      text-shadow: 0 0 10px var(--win);
+    }
+    .pill-btn {
+      margin-top: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      border: none;
+      border-radius: 40px;
+      padding: 10px 32px;
+      font-family: 'Courier New', monospace;
+      font-size: clamp(0.8rem, 2vw, 1rem);
+      color: #fff;
+      cursor: pointer;
+      letter-spacing: 0.1em;
+      box-shadow: 0 4px 20px rgba(255,126,179,0.4);
+      transition: transform .15s, box-shadow .15s;
+    }
+    .pill-btn:hover { transform: scale(1.05); box-shadow: 0 6px 28px rgba(255,126,179,0.6); }
+
+    /* =============================================
+       HINT INFERIOR
+    ============================================= */
+    #hint {
+      color: rgba(240,230,255,0.4);
+      font-size: clamp(0.6rem, 1.8vw, 0.78rem);
+      margin-top: 6px;
+      letter-spacing: 0.12em;
+    }
+  </style>
+</head>
+<body>
+
+<p id="title">✨ Cat Night Run ✨</p>
+
+<div id="game-wrapper">
+  <!-- Canvas donde se dibuja todo el juego -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Pantalla de inicio -->
+  <div class="overlay active" id="overlayStart">
+    <h2>🐱 Cat Night Run</h2>
+    <p>Lleva al gatito a casa antes de que los obstáculos lo atrapen.<br>¡Meta: 1000 puntos!</p>
+    <button class="pill-btn" id="btnStart">¡Jugar!</button>
+    <p style="font-size:0.75rem;opacity:0.5;">Espacio / Tap para saltar</p>
+  </div>
+
+  <!-- Pantalla de Game Over -->
+  <div class="overlay" id="overlayGameOver">
+    <h2>😿 Game Over</h2>
+    <p class="score-display" id="goScore"></p>
+    <p>¡El gatito chocó! Vuelve a intentarlo.</p>
+    <button class="pill-btn" id="btnRestart">Reiniciar</button>
+    <p style="font-size:0.75rem;opacity:0.5;">O presiona Espacio</p>
+  </div>
+
+  <!-- Pantalla de Victoria -->
+  <div class="overlay" id="overlayWin">
+    <h2>🎉 ¡Ganaste!</h2>
+    <p>El gatito llegó a casa 🏠<br>¡El ronroneo se escucha desde aquí!</p>
+    <p class="score-display" id="winScore"></p>
+    <button class="pill-btn" id="btnWinRestart">Jugar de nuevo</button>
+  </div>
+</div>
+
+<p id="hint">Espacio · Tap · Click para saltar</p>
+
+<script>
+/* =============================================
+   CONFIGURACIÓN DEL CANVAS
+============================================= */
+const canvas  = document.getElementById('gameCanvas');
+const ctx     = canvas.getContext('2d');
+
+// Dimensiones lógicas (el CSS las escala)
+const W = 800, H = 260;
+canvas.width  = W;
+canvas.height = H;
+
+/* =============================================
+   CONSTANTES FÍSICAS Y DE JUEGO
+============================================= */
+const GROUND_Y     = H - 45;       // Y de la superficie del suelo
+const GRAVITY      = 0.55;         // Aceleración gravitacional por frame
+const JUMP_FORCE   = -13;          // Impulso inicial del salto
+const CAT_W        = 40;           // Ancho del sprite del gato
+const CAT_H        = 36;           // Alto del sprite del gato
+const CAT_X        = 90;           // Posición X fija del gato
+const BASE_SPEED   = 4.5;          // Velocidad inicial de scroll
+const GOAL_SCORE   = 1000;         // Puntuación para ganar
+const OBS_TYPES    = ['🧶','📦','🐶']; // Tipos de obstáculos
+
+/* =============================================
+   VARIABLES DE ESTADO DEL JUEGO
+============================================= */
+let state = 'idle';  // idle | running | gameover | win
+
+let catY, catVY, onGround, bobTimer;
+let score, speed, frameCount;
+let obstacles;   // Array de obstáculos activos
+let goalActive;  // Si la meta (casa) está visible
+let goalX;       // Posición X de la meta
+let stars;       // Estrellas del fondo (estáticas)
+let buildings;   // Siluetas de edificios
+let clouds;      // Nubes/ventanas iluminadas
+let nextObsIn;   // Frames hasta el próximo obstáculo
+let particles;   // Partículas de celebración (victoria)
+
+/* =============================================
+   ESTRELLAS Y EDIFICIOS (generados una sola vez)
+============================================= */
+function genStars() {
+  stars = [];
+  for (let i = 0; i < 60; i++) {
+    stars.push({
+      x: Math.random() * W,
+      y: Math.random() * (GROUND_Y - 60),
+      r: Math.random() * 1.5 + 0.3,
+      a: Math.random()
+    });
+  }
+}
+
+function genBuildings() {
+  buildings = [];
+  let x = 0;
+  while (x < W + 120) {
+    const w = 30 + Math.floor(Math.random() * 50);
+    const h = 40 + Math.floor(Math.random() * 80);
+    buildings.push({ x, w, h, color: `hsl(${220 + Math.random()*30},${20 + Math.random()*20}%,${10 + Math.random()*12}%)` });
+    // Ventanas iluminadas
+    const wins = [];
+    for (let wy = GROUND_Y - h + 8; wy < GROUND_Y - 10; wy += 14) {
+      for (let wx = x + 5; wx < x + w - 5; wx += 12) {
+        if (Math.random() > 0.45) wins.push({ x: wx, y: wy, on: Math.random() > 0.3 });
+      }
+    }
+    buildings.push({ x, w, h, color: `hsl(${220+Math.random()*30},${20+Math.random()*20}%,${10+Math.random()*12}%)`, wins });
+    x += w + 2 + Math.floor(Math.random() * 10);
+  }
+}
+
+/* =============================================
+   INICIALIZACIÓN / RESET
+============================================= */
+function initGame() {
+  catY      = GROUND_Y - CAT_H;
+  catVY     = 0;
+  onGround  = true;
+  bobTimer  = 0;
+  score     = 0;
+  speed     = BASE_SPEED;
+  frameCount= 0;
+  obstacles = [];
+  goalActive= false;
+  goalX     = W + 200;
+  nextObsIn = 80;
+  particles = [];
+  genStars();
+  genBuildings();
+  state = 'running';
+}
+
+/* =============================================
+   SALTO
+============================================= */
+function jump() {
+  if (state === 'running' && onGround) {
+    catVY   = JUMP_FORCE;
+    onGround= false;
+  }
+}
+
+/* =============================================
+   SPAWN DE OBSTÁCULOS
+============================================= */
+function spawnObstacle() {
+  const emoji = OBS_TYPES[Math.floor(Math.random() * OBS_TYPES.length)];
+  const size  = emoji === '🐶' ? 38 : 34;
+  obstacles.push({
+    x:     W + 20,
+    y:     GROUND_Y - size + 4,
+    size,
+    emoji,
+    // hitbox ligeramente reducida para ser más justo
+    hw: size * 0.55,
+    hh: size * 0.75
+  });
+}
+
+/* =============================================
+   PARTÍCULAS DE CELEBRACIÓN
+============================================= */
+function spawnParticles(x, y) {
+  const colors = ['#ffd700','#ff7eb3','#a78bfa','#7ee7ff','#fff'];
+  for (let i = 0; i < 40; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const spd   = 2 + Math.random() * 5;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd - 3,
+      color: colors[Math.floor(Math.random() * colors.length)],
+      life: 1, decay: 0.02 + Math.random() * 0.02,
+      size: 3 + Math.random() * 4
+    });
+  }
+}
+
+/* =============================================
+   DIBUJO DEL FONDO
+============================================= */
+function drawBackground() {
+  // Gradiente cielo
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  sky.addColorStop(0,   '#0d0d1a');
+  sky.addColorStop(1,   '#1a1a2e');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, GROUND_Y);
+
+  // Luna
+  ctx.save();
+  ctx.shadowBlur  = 30;
+  ctx.shadowColor = '#fff9c4';
+  ctx.fillStyle   = '#fff9c4';
+  ctx.beginPath();
+  ctx.arc(W - 70, 38, 22, 0, Math.PI * 2);
+  ctx.fill();
+  // Sombra de luna creciente
+  ctx.fillStyle = '#1a1a2e';
+  ctx.beginPath();
+  ctx.arc(W - 60, 34, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Estrellas parpadeantes
+  stars.forEach(s => {
+    const alpha = 0.4 + 0.6 * Math.abs(Math.sin(frameCount * 0.03 + s.a * 10));
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle   = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+
+  // Edificios de fondo (siluetas)
+  buildings.forEach(b => {
+    if (!b.wins) return;
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x, GROUND_Y - b.h, b.w, b.h);
+    // Ventanas
+    b.wins.forEach(w => {
+      if (!w.on) return;
+      ctx.fillStyle = Math.random() > 0.998
+        ? '#ffffff'
+        : `rgba(255,${180 + Math.random()*75},80,0.9)`;
+      ctx.fillRect(w.x, w.y, 6, 8);
+    });
+  });
+
+  // Suelo (dos capas)
+  ctx.fillStyle = '#2e2e4e';
+  ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = '#3a3a5e';
+  ctx.fillRect(0, GROUND_Y, W, 3);
+
+  // Línea de carretera
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth   = 1.5;
+  ctx.setLineDash([18, 14]);
+  ctx.lineDashOffset = -(frameCount * (speed * 0.5)) % 32;
+  ctx.beginPath();
+  ctx.moveTo(0, GROUND_Y + 18);
+  ctx.lineTo(W, GROUND_Y + 18);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+/* =============================================
+   DIBUJO DEL GATO (pixel art con canvas API)
+============================================= */
+function drawCat() {
+  const x = CAT_X;
+  // Animación de "bob" (1px arriba/abajo cuando está en suelo)
+  const bob = onGround ? Math.round(Math.sin(bobTimer * 0.3) * 1) : 0;
+  const y   = catY + bob;
+
+  ctx.save();
+  ctx.font      = `${CAT_H + 4}px serif`;
+  ctx.textAlign = 'center';
+
+  // Sombra suave bajo el gato
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle   = '#000';
+  ctx.beginPath();
+  ctx.ellipse(x + CAT_W / 2, GROUND_Y + 2, 16, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Cuerpo: rectángulo redondeado (naranja atigrado)
+  const bx = x, by = y + 10, bw = CAT_W, bh = CAT_H - 10;
+  roundRect(ctx, bx, by, bw, bh, 8);
+  ctx.fillStyle = '#e8855a';
+  ctx.fill();
+
+  // Rayas tigre
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+  ctx.lineWidth = 2;
+  [bx+10, bx+20, bx+30].forEach(sx => {
+    ctx.beginPath(); ctx.moveTo(sx, by+4); ctx.lineTo(sx-2, by+bh-4); ctx.stroke();
+  });
+
+  // Cabeza
+  roundRect(ctx, x+4, y, 28, 22, 7);
+  ctx.fillStyle = '#e8855a';
+  ctx.fill();
+
+  // Orejas
+  drawTriangle(ctx, x+5,  y+2,  x+12, y-8,  x+16, y+2,  '#e8855a');
+  drawTriangle(ctx, x+21, y+2,  x+25, y-8,  x+32, y+2,  '#e8855a');
+  // Interior orejas
+  drawTriangle(ctx, x+7,  y+1,  x+12, y-5,  x+15, y+1,  '#f4a08a');
+  drawTriangle(ctx, x+22, y+1,  x+25, y-5,  x+30, y+1,  '#f4a08a');
+
+  // Cara — ojos (según estado)
+  if (state === 'gameover') {
+    // Ojos X de game over
+    drawX(ctx, x+10, y+8, 4, '#222');
+    drawX(ctx, x+24, y+8, 4, '#222');
+  } else {
+    ctx.fillStyle = '#222';
+    ctx.beginPath(); ctx.ellipse(x+11, y+9, 3, 3.5, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x+25, y+9, 3, 3.5, 0, 0, Math.PI*2); ctx.fill();
+    // Brillo ojos
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(x+12, y+8, 1, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x+26, y+8, 1, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Nariz y boca
+  ctx.fillStyle = '#c0504d';
+  ctx.beginPath(); ctx.ellipse(x+18, y+14, 2.5, 2, 0, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#c0504d'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(x+18, y+16); ctx.lineTo(x+14, y+19); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x+18, y+16); ctx.lineTo(x+22, y+19); ctx.stroke();
+
+  // Bigotes
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1;
+  [[x+3,y+14,x+13,y+13],[x+3,y+17,x+13,y+16],
+   [x+33,y+13,x+23,y+14],[x+33,y+16,x+23,y+17]].forEach(([x1,y1,x2,y2])=>{
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  });
+
+  // Cola
+  ctx.strokeStyle = '#e8855a'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath();
+  const tailWag = onGround ? Math.sin(bobTimer * 0.25) * 6 : 3;
+  ctx.moveTo(x, by + bh - 8);
+  ctx.quadraticCurveTo(x - 10, by + bh + 5, x - 14, by + bh - 6 + tailWag);
+  ctx.stroke();
+
+  // Patas (animadas al correr)
+  ctx.fillStyle = '#d4724a';
+  const leg1 = onGround ? Math.sin(bobTimer * 0.35) * 3 : 0;
+  const leg2 = onGround ? Math.sin(bobTimer * 0.35 + Math.PI) * 3 : 0;
+  roundRect(ctx, x+4,  by+bh-2+leg1, 9, 10, 3); ctx.fill();
+  roundRect(ctx, x+15, by+bh-2+leg2, 9, 10, 3); ctx.fill();
+  roundRect(ctx, x+26, by+bh-2+leg1, 9, 10, 3); ctx.fill();
+
+  ctx.restore();
+}
+
+/* =============================================
+   DIBUJO DE OBSTÁCULOS
+============================================= */
+function drawObstacles() {
+  obstacles.forEach(o => {
+    ctx.save();
+    ctx.font      = `${o.size}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    // Sombra obstáculo
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle   = '#000';
+    ctx.beginPath();
+    ctx.ellipse(o.x + o.size/2, GROUND_Y + 2, o.size * 0.4, 4, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillText(o.emoji, o.x + o.size/2, o.y + o.size + 2);
+    ctx.restore();
+  });
+}
+
+/* =============================================
+   DIBUJO DE LA META
+============================================= */
+function drawGoal() {
+  if (!goalActive) return;
+  ctx.save();
+  // Pulso luminoso
+  const pulse = 1 + 0.08 * Math.sin(frameCount * 0.1);
+  ctx.font = `${54 * pulse}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  // Halo dorado
+  ctx.shadowBlur  = 30;
+  ctx.shadowColor = '#ffd700';
+  ctx.fillText('🏠', goalX + 27, GROUND_Y + 4);
+  // Letrero "META"
+  ctx.font = 'bold 11px Courier New';
+  ctx.fillStyle   = '#ffd700';
+  ctx.shadowBlur  = 8;
+  ctx.shadowColor = '#ffd700';
+  ctx.textBaseline = 'top';
+  ctx.fillText('¡META!', goalX + 27, GROUND_Y - 72);
+  ctx.restore();
+}
+
+/* =============================================
+   HUD (puntuación)
+============================================= */
+function drawHUD() {
+  // Fondo HUD
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  roundRect(ctx, W - 140, 8, 130, 30, 6);
+  ctx.fill();
+
+  // Texto puntuación
+  ctx.font      = 'bold 14px Courier New';
+  ctx.fillStyle = score >= GOAL_SCORE - 200 ? '#ffd700' : '#f0e6ff';
+  ctx.textAlign = 'right';
+  ctx.fillText(`Pts: ${Math.floor(score).toString().padStart(5,'0')}`, W - 14, 28);
+  ctx.restore();
+
+  // Barra de progreso
+  const prog  = Math.min(score / GOAL_SCORE, 1);
+  const barW  = 120, barH = 5, barX = W - 134, barY = 42;
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  roundRect(ctx, barX, barY, barW, barH, 3); ctx.fill();
+  const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+  grad.addColorStop(0,   '#a78bfa');
+  grad.addColorStop(1,   '#ffd700');
+  ctx.fillStyle = grad;
+  roundRect(ctx, barX, barY, barW * prog, barH, 3); ctx.fill();
+
+  // Velocidad
+  ctx.font      = '10px Courier New';
+  ctx.fillStyle = 'rgba(240,230,255,0.35)';
+  ctx.textAlign = 'right';
+  ctx.fillText(`v${speed.toFixed(1)}`, W - 14, 42);
+}
+
+/* =============================================
+   PARTÍCULAS
+============================================= */
+function updateDrawParticles() {
+  particles = particles.filter(p => p.life > 0);
+  particles.forEach(p => {
+    p.x   += p.vx;
+    p.y   += p.vy;
+    p.vy  += 0.15;
+    p.life -= p.decay;
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle   = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI*2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+/* =============================================
+   DETECCIÓN DE COLISIÓN (AABB)
+============================================= */
+function checkCollision(o) {
+  const cx1 = CAT_X + 6,        cy1 = catY + 6;
+  const cx2 = CAT_X + CAT_W - 6, cy2 = catY + CAT_H;
+  const ox1 = o.x + (o.size - o.hw) / 2;
+  const ox2 = ox1 + o.hw;
+  const oy1 = o.y + (o.size - o.hh);
+  const oy2 = o.y + o.size;
+  return cx1 < ox2 && cx2 > ox1 && cy1 < oy2 && cy2 > oy1;
+}
+
+/* =============================================
+   LOOP PRINCIPAL
+============================================= */
+function gameLoop() {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+
+  if (state === 'running') {
+    frameCount++;
+    bobTimer++;
+
+    // Incrementar puntuación y velocidad
+    score += speed * 0.045;
+    speed  = BASE_SPEED + Math.floor(score / 120) * 0.18;
+    speed  = Math.min(speed, 12);
+
+    // ---- Física del gato ----
+    catVY  += GRAVITY;
+    catY   += catVY;
+    const groundPos = GROUND_Y - CAT_H;
+    if (catY >= groundPos) {
+      catY     = groundPos;
+      catVY    = 0;
+      onGround = true;
+    }
+
+    // ---- Obstáculos ----
+    nextObsIn--;
+    if (nextObsIn <= 0) {
+      spawnObstacle();
+      // Intervalo aleatorio (se acorta con la velocidad)
+      nextObsIn = Math.max(40, Math.floor(80 - score / 50) + Math.floor(Math.random() * 40));
+    }
+    obstacles.forEach(o => o.x -= speed);
+    obstacles = obstacles.filter(o => o.x > -80);
+
+    // Colisión con obstáculos
+    for (const o of obstacles) {
+      if (checkCollision(o)) {
+        state = 'gameover';
+        document.getElementById('goScore').textContent = `Puntaje: ${Math.floor(score)} pts`;
+        document.getElementById('overlayGameOver').classList.add('active');
+        break;
+      }
+    }
+
+    // ---- Meta ----
+    if (score >= GOAL_SCORE && !goalActive) {
+      goalActive = true;
+      goalX = W + 60;
+    }
+    if (goalActive) {
+      goalX -= speed;
+      // Colisión con la meta
+      if (goalX + 54 > CAT_X && goalX < CAT_X + CAT_W && catY + CAT_H > GROUND_Y - 54) {
+        state = 'win';
+        spawnParticles(CAT_X + CAT_W/2, catY + CAT_H/2);
+        document.getElementById('winScore').textContent = `Puntaje final: ${Math.floor(score)} pts 🌟`;
+        document.getElementById('overlayWin').classList.add('active');
+      }
+    }
+
+    drawGoal();
+    drawObstacles();
+    drawCat();
+    drawHUD();
+    updateDrawParticles();
+
+  } else if (state === 'gameover') {
+    // Dibuja el estado congelado
+    drawGoal();
+    drawObstacles();
+    drawCat();
+    drawHUD();
+
+  } else if (state === 'win') {
+    drawGoal();
+    drawCat();
+    drawHUD();
+    updateDrawParticles();
+    // Sigue lanzando partículas en loop
+    if (frameCount % 18 === 0) spawnParticles(CAT_X + CAT_W/2, catY);
+    frameCount++;
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+/* =============================================
+   HELPERS DE DIBUJO
+============================================= */
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x+w, y,   x+w, y+r,   r);
+  ctx.lineTo(x+w, y+h-r);
+  ctx.arcTo(x+w, y+h, x+w-r, y+h, r);
+  ctx.lineTo(x+r, y+h);
+  ctx.arcTo(x,   y+h, x,   y+h-r, r);
+  ctx.lineTo(x,   y+r);
+  ctx.arcTo(x,   y,   x+r, y,     r);
+  ctx.closePath();
+}
+
+function drawTriangle(ctx, x1,y1,x2,y2,x3,y3,color) {
+  ctx.beginPath();
+  ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.lineTo(x3,y3);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function drawX(ctx, cx, cy, size, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(cx-size,cy-size); ctx.lineTo(cx+size,cy+size); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx+size,cy-size); ctx.lineTo(cx-size,cy+size); ctx.stroke();
+}
+
+/* =============================================
+   CONTROLES DE TECLADO
+============================================= */
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.key === ' ') {
+    e.preventDefault();
+    if (state === 'running') jump();
+    else if (state === 'gameover') restartGame();
+  }
+});
+
+/* =============================================
+   CONTROLES TÁCTILES / CLICK
+============================================= */
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (state === 'running') jump();
+});
+
+/* =============================================
+   BOTONES DE UI
+============================================= */
+document.getElementById('btnStart').addEventListener('click', () => {
+  document.getElementById('overlayStart').classList.remove('active');
+  initGame();
+});
+
+function restartGame() {
+  document.getElementById('overlayGameOver').classList.remove('active');
+  document.getElementById('overlayWin').classList.remove('active');
+  initGame();
+}
+
+document.getElementById('btnRestart').addEventListener('click',    restartGame);
+document.getElementById('btnWinRestart').addEventListener('click', restartGame);
+
+/* =============================================
+   ARRANQUE
+============================================= */
+// Dibuja el fondo inicial antes de que el usuario pulse "Jugar"
+genStars();
+genBuildings();
+state = 'idle';
+frameCount = 0;
+(function idleDraw() {
+  if (state !== 'idle') return;
+  frameCount++;
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  // Gatito quieto en idle
+  catY = GROUND_Y - CAT_H; catVY = 0; onGround = true; bobTimer = frameCount;
+  speed = BASE_SPEED; score = 0; particles = [];
+  drawCat();
+  requestAnimationFrame(idleDraw);
+})();
+
+// Loop principal siempre corriendo
+gameLoop();
+</script>
+</body>
+</html>
